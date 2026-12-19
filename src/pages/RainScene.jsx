@@ -354,11 +354,13 @@ export default function RainScene() {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = tier.dpr;
+    let dpr = tier.rainDpr;
     let rafId;
     let startTime = performance.now();
+    let lastFrameTime = startTime;
     let hasTriggeredText = false;
     let hasNavigated = false;
+    let cachedSkyGrad = null;
 
     const pointer = { x: -9999, y: -9999, active: false };
 
@@ -384,17 +386,29 @@ export default function RainScene() {
       rose: makeDotSprite('255, 126, 185', 0.96),
       violet: makeDotSprite('192, 132, 252', 0.92),
       warm: makeDotSprite('224, 242, 254', 1),
+      gold: makeDotSprite('255, 212, 158', 0.95),
+    };
+
+    const rebuildSkyGrad = () => {
+      const sky = ctx.createLinearGradient(0, 0, 0, height);
+      sky.addColorStop(0, '#030109');
+      sky.addColorStop(0.52, '#0a0417');
+      sky.addColorStop(0.83, '#170926');
+      sky.addColorStop(1, '#07020c');
+      cachedSkyGrad = sky;
     };
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, tier.dpr);
+      const nextTier = getDeviceTier();
+      dpr = nextTier.rainDpr;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rebuildSkyGrad();
     };
     resize();
 
@@ -403,21 +417,55 @@ export default function RainScene() {
     const lampCount = Math.floor(total * 0.24);
     const umbCount = Math.floor(total * 0.24);
     const coupleCount = Math.floor(total * 0.36);
-    const rainCount = total - lampCount - umbCount - coupleCount;
+    const rainCount = Math.min(tier.isMobile ? 220 : 380, total - lampCount - umbCount - coupleCount);
 
     const lampPts = sampleLayerPoints(drawLamp, lampCount);
     const umbPts = sampleLayerPoints(drawUmbrella, umbCount);
     const couplePts = sampleLayerPoints(drawCouple, coupleCount);
 
-    // Map normalized [0..1] silhouette coordinates onto current viewport
+    // Map normalized [0..1] silhouette coordinates harmoniously across phones & desktops
     const mapPoint = (nx, ny) => {
-      const stageW = Math.min(width * 0.92, height * 1.15, 900);
+      const portraitPhone = height > width && width < 768;
+      const stageW = portraitPhone
+        ? Math.min(width * 1.12, height * 0.58)
+        : Math.min(width * 0.92, height * 1.12, 920);
       const stageH = stageW * 0.75;
       const offsetX = (width - stageW) * 0.5;
-      const groundOffset = width < 768 ? height * 0.14 : height * 0.11;
+      const groundOffset = portraitPhone ? Math.max(108, height * 0.165) : Math.max(82, height * 0.115);
       const offsetY = height - groundOffset - stageH * 0.9;
       return { x: offsetX + nx * stageW, y: offsetY + ny * stageH, stageW, stageH, groundY: offsetY + stageH * 0.9 };
     };
+
+    // Twinkling midnight sky stars
+    const skyStars = Array.from({ length: tier.isMobile ? 48 : 85 }, () => ({
+      x: Math.random() * width,
+      y: Math.random() * height * 0.62,
+      r: 0.7 + Math.random() * 1.8,
+      phase: Math.random() * Math.PI * 2,
+      speed: 1.1 + Math.random() * 2.2,
+    }));
+
+    // Distant blurred bokeh city lights along wet horizon
+    const bokehLights = Array.from({ length: tier.isMobile ? 10 : 18 }, () => ({
+      x: Math.random() * width,
+      yOff: 8 + Math.random() * 44,
+      r: 12 + Math.random() * 26,
+      hue: Math.random() < 0.45 ? 'warm' : Math.random() < 0.75 ? 'rose' : 'cyan',
+      phase: Math.random() * Math.PI * 2,
+    }));
+
+    // Warm glowing fireflies gently drifting up around the couple once revealed
+    const fireflies = Array.from({ length: tier.isMobile ? 16 : 26 }, () => ({
+      nx: 0.34 + Math.random() * 0.38,
+      ny: 0.25 + Math.random() * 0.62,
+      speed: 0.025 + Math.random() * 0.035,
+      sway: Math.random() * Math.PI * 2,
+      size: 2.2 + Math.random() * 2.6,
+      warm: Math.random() < 0.6,
+    }));
+
+    // Occasional delicate shooting star
+    const shootingStar = { active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, nextAt: 4.2 };
 
     const makeParticle = (pt, group, delaySec) => {
       const angle = Math.random() * Math.PI * 2;
@@ -508,6 +556,9 @@ export default function RainScene() {
     window.addEventListener('pointercancel', handlePointerUp, { passive: true });
 
     const render = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
+      const stepScale = dt * 60; // normalize physics cleanly to 60fps across 30/60/120Hz phones
       const elapsedMs = now - startTime;
       const t = elapsedMs * 0.001; // seconds
       const energy = audioRef.current.sampleEnergy(now);
@@ -527,19 +578,69 @@ export default function RainScene() {
         navigate('/globe');
       }
 
-      // Rich midnight obsidian sky gradient
-      const sky = ctx.createLinearGradient(0, 0, 0, height);
-      sky.addColorStop(0, '#04020a');
-      sky.addColorStop(0.55, '#090414');
-      sky.addColorStop(0.84, '#130820');
-      sky.addColorStop(1, '#08030e');
-      ctx.fillStyle = sky;
+      // Cached rich midnight obsidian sky gradient
+      ctx.fillStyle = cachedSkyGrad || '#050205';
       ctx.fillRect(0, 0, width, height);
+
+      // Twinkling midnight sky stars
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < skyStars.length; i++) {
+        const s = skyStars[i];
+        const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+        ctx.globalAlpha = a * (0.7 + mid * 0.3);
+        ctx.drawImage(sprites.warm, s.x - s.r * 2, s.y - s.r * 2, s.r * 4, s.r * 4);
+      }
+      ctx.globalAlpha = 1;
+
+      // Occasional graceful shooting star
+      if (!shootingStar.active && t >= shootingStar.nextAt) {
+        shootingStar.active = true;
+        shootingStar.x = width * (0.15 + Math.random() * 0.65);
+        shootingStar.y = height * (0.06 + Math.random() * 0.16);
+        shootingStar.vx = (Math.random() < 0.5 ? -1 : 1) * (240 + Math.random() * 140);
+        shootingStar.vy = 110 + Math.random() * 75;
+        shootingStar.life = 1;
+        shootingStar.nextAt = t + 6.5 + Math.random() * 3.5;
+      }
+      if (shootingStar.active) {
+        shootingStar.x += shootingStar.vx * dt;
+        shootingStar.y += shootingStar.vy * dt;
+        shootingStar.life -= dt * 1.15;
+        if (shootingStar.life <= 0) {
+          shootingStar.active = false;
+        } else {
+          const tailX = shootingStar.x - shootingStar.vx * 0.18;
+          const tailY = shootingStar.y - shootingStar.vy * 0.18;
+          const sg = ctx.createLinearGradient(shootingStar.x, shootingStar.y, tailX, tailY);
+          sg.addColorStop(0, `rgba(255, 240, 250, ${shootingStar.life * 0.85})`);
+          sg.addColorStop(1, 'rgba(125, 211, 252, 0)');
+          ctx.strokeStyle = sg;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(shootingStar.x, shootingStar.y);
+          ctx.lineTo(tailX, tailY);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
 
       // Geometry anchor for lamp & ground
       const lampAnchor = mapPoint(0.356, 0.305);
       const coupleAnchor = mapPoint(0.55, 0.72);
       const groundY = lampAnchor.groundY;
+
+      // Distant blurred horizon city bokeh lights
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < bokehLights.length; i++) {
+        const b = bokehLights[i];
+        const flicker = 0.08 + 0.06 * (0.5 + 0.5 * Math.sin(t * 1.2 + b.phase));
+        ctx.globalAlpha = flicker * (0.45 + Math.min(1, t / 3.5) * 0.55);
+        ctx.drawImage(sprites[b.hue], b.x - b.r, groundY - b.yOff - b.r, b.r * 2, b.r * 2);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
 
       // Audio-reactive vintage street lamp volumetric glow
       const lampReveal = Math.max(0, Math.min(1, (t - 2.6) / 3.0));
@@ -608,32 +709,46 @@ export default function RainScene() {
       ctx.fillStyle = `rgba(190, 215, 255, ${0.14 * lampReveal})`;
       ctx.fillRect(0, groundY - 0.5, width, 1);
 
-      // Falling angled rain streaks (shimmer reacts subtly to audio)
+      // Falling angled rain streaks BATCHED into only 2 draw calls for silky 60fps on phones!
       ctx.save();
       ctx.lineWidth = 1;
-      const rainSpeedBoost = 1 + bass * 0.35;
+      const rainSpeedBoost = (1 + bass * 0.35) * stepScale;
+      const rainAlpha = 0.24 * (0.65 + mid * 0.65);
+
+      ctx.strokeStyle = `rgba(165, 224, 255, ${rainAlpha.toFixed(3)})`;
+      ctx.beginPath();
       for (let i = 0; i < rainDrops.length; i++) {
         const d = rainDrops[i];
         d.y += d.speed * rainSpeedBoost;
-        d.x -= d.speed * 0.18;
+        d.x -= d.speed * 0.18 * stepScale;
         if (d.y > groundY + 40) {
           d.y = -30 - Math.random() * 100;
           d.x = Math.random() * (width + 180);
         }
-        const a = d.alpha * (0.65 + mid * 0.75);
-        ctx.strokeStyle = d.cyan ? `rgba(165, 224, 255, ${a.toFixed(3)})` : `rgba(255, 188, 226, ${(a * 0.7).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.moveTo(d.x, d.y);
-        ctx.lineTo(d.x + d.len * 0.18, d.y - d.len);
-        ctx.stroke();
+        if (d.cyan) {
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x + d.len * 0.18, d.y - d.len);
+        }
       }
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 188, 226, ${(rainAlpha * 0.72).toFixed(3)})`;
+      ctx.beginPath();
+      for (let i = 0; i < rainDrops.length; i++) {
+        const d = rainDrops[i];
+        if (!d.cyan) {
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x + d.len * 0.18, d.y - d.len);
+        }
+      }
+      ctx.stroke();
       ctx.restore();
 
       // Ground rain puddle ripples
       ctx.save();
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
-        rp.r += rp.speed;
+        rp.r += rp.speed * stepScale;
         if (rp.r > rp.maxR) {
           rp.r = 1;
           rp.x = Math.random() * width;
@@ -651,7 +766,7 @@ export default function RainScene() {
       ctx.save();
       for (let i = 0; i < mist.length; i++) {
         const m = mist[i];
-        m.x += m.speed;
+        m.x += m.speed * stepScale;
         if (m.x - m.rx > width) m.x = -m.rx;
         const mg = ctx.createRadialGradient(m.x, groundY + m.yOff, 4, m.x, groundY + m.yOff, m.rx);
         mg.addColorStop(0, `rgba(${m.hue}, ${0.065 * (0.3 + lampReveal * 0.7)})`);
@@ -672,8 +787,10 @@ export default function RainScene() {
       const offsetX = (width - stageW) * 0.5;
       const offsetY = groundY - stageH * 0.9;
       const cx = width * 0.5;
-      const cy = height * 0.45;
+      const cy = height * 0.44;
       const swirlPhase = t < 2.6;
+      const damp = Math.pow(0.84, stepScale);
+      const reflStride = tier.isMobile ? 9 : 6;
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
@@ -681,58 +798,67 @@ export default function RainScene() {
         const targetY = offsetY + p.ny * stageH;
 
         if (swirlPhase || t < p.delay) {
-          // 0s-2.5s: Luminous swirling particle storm converging toward center
           const pull = Math.min(1, t / 2.6);
           const ang = p.phase + t * p.swirlSpeed;
           const r = (1 - pull * 0.58) * Math.min(width, height) * 0.48 * p.swirlRadius;
           const tx = cx + Math.cos(ang) * r * 1.18;
           const ty = cy + Math.sin(ang) * r * 0.72;
-          p.vx += (tx - p.x) * 0.045;
-          p.vy += (ty - p.y) * 0.045;
+          p.vx += (tx - p.x) * 0.048 * stepScale;
+          p.vy += (ty - p.y) * 0.048 * stepScale;
         } else {
-          // Magnetic assembly into street lamp, umbrella, and couple
-          const spring = p.group === 'couple' ? 0.068 : 0.075;
+          const spring = (p.group === 'couple' ? 0.072 : 0.078) * stepScale;
           p.vx += (targetX - p.x) * spring;
           p.vy += (targetY - p.y) * spring;
-
-          // Gentle living shimmer breathe
-          const wobble = Math.sin(t * 2.1 + p.phase) * 0.05;
-          p.vx += wobble * 0.25;
-          p.vy += Math.cos(t * 1.8 + p.phase) * 0.04;
+          p.vx += Math.sin(t * 2.1 + p.phase) * 0.012 * stepScale;
+          p.vy += Math.cos(t * 1.8 + p.phase) * 0.036 * stepScale;
         }
 
-        // Pointer/touch magnetic ripple interaction
         if (pointer.active) {
           const dx = p.x - pointer.x;
           const dy = p.y - pointer.y;
           const distSq = dx * dx + dy * dy;
           if (distSq < 11000 && distSq > 4) {
             const dist = Math.sqrt(distSq);
-            const force = (1 - dist / 105) * 4.4;
+            const force = (1 - dist / 105) * 4.5 * stepScale;
             p.vx += (dx / dist) * force;
             p.vy += (dy / dist) * force;
           }
         }
 
-        p.vx *= 0.84;
-        p.vy *= 0.84;
-        p.x += p.vx;
-        p.y += p.vy;
+        p.vx *= damp;
+        p.vy *= damp;
+        p.x += p.vx * stepScale;
+        p.y += p.vy * stepScale;
 
-        const twinkle = 0.72 + 0.28 * Math.sin(t * 3.4 + p.phase);
+        const twinkle = 0.74 + 0.26 * Math.sin(t * 3.4 + p.phase);
         const pulse = p.colorKey === 'warm' ? 1 + bass * 0.55 : 1 + mid * 0.2;
         const drawSize = p.size * twinkle * pulse;
         ctx.drawImage(sprites[p.colorKey], p.x - drawSize, p.y - drawSize, drawSize * 2, drawSize * 2);
 
-        // Soft puddle reflection below ground line for lamp & couple
-        if (i % 5 === 0 && t > 3.2 && p.y < groundY && p.y > groundY - stageH * 0.85) {
+        if (i % reflStride === 0 && t > 3.2 && p.y < groundY && p.y > groundY - stageH * 0.85) {
           const reflY = groundY + (groundY - p.y) * 0.28 + Math.sin(t * 4 + p.x * 0.08) * 1.8;
           if (reflY < height - 6) {
-            ctx.globalAlpha = 0.16;
-            ctx.drawImage(sprites[p.colorKey], p.x - drawSize * 1.2, reflY - drawSize * 0.5, drawSize * 2.4, drawSize);
+            ctx.globalAlpha = 0.18;
+            ctx.drawImage(sprites[p.colorKey], p.x - drawSize * 1.25, reflY - drawSize * 0.5, drawSize * 2.5, drawSize);
             ctx.globalAlpha = 1;
           }
         }
+      }
+
+      // Warm golden-rose fireflies floating up near the couple once revealed (6s+)
+      if (coupleReveal > 0.05) {
+        for (let i = 0; i < fireflies.length; i++) {
+          const f = fireflies[i];
+          f.ny -= f.speed * dt;
+          if (f.ny < 0.08) f.ny = 0.86;
+          const fx = offsetX + (f.nx + Math.sin(t * 1.2 + f.sway) * 0.025) * stageW;
+          const fy = offsetY + f.ny * stageH;
+          const alpha = coupleReveal * (0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.2 + f.sway)));
+          const sz = f.size * (1.8 + mid * 0.7);
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(f.warm ? sprites.gold : sprites.rose, fx - sz, fy - sz, sz * 2, sz * 2);
+        }
+        ctx.globalAlpha = 1;
       }
 
       ctx.restore();
@@ -758,12 +884,15 @@ export default function RainScene() {
 
       {/* Subtle top poetic typewriter quote revealed at 10s–14s */}
       {!cinemaMode && (
-        <div className="pointer-events-none fixed inset-x-0 top-[11vh] z-20 flex flex-col items-center px-6 text-center sm:top-[13vh]">
+        <div
+          className="pointer-events-none fixed inset-x-0 z-20 flex flex-col items-center px-5 text-center"
+          style={{ top: 'max(72px, 11dvh)' }}
+        >
           <motion.p
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: showSubtitle ? 1 : 0, y: showSubtitle ? 0 : 12 }}
             transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-            className="max-w-xl font-serif text-[clamp(1.35rem,4.4vw,2.35rem)] font-light italic leading-snug tracking-wide text-rose-50 text-glow-rose"
+            className="max-w-xl font-serif text-[clamp(1.22rem,4.6vw,2.35rem)] font-light italic leading-snug tracking-wide text-rose-50 text-glow-rose"
           >
             {typedText}
             {showSubtitle && typedText.length < activeQuote.length && (
@@ -777,10 +906,11 @@ export default function RainScene() {
       {!cinemaMode && !showSubtitle && (
         <motion.div
           initial={{ opacity: 0 }}
-          animate={{ opacity: 0.42 }}
+          animate={{ opacity: 0.48 }}
           exit={{ opacity: 0 }}
-          transition={{ delay: 3.5, duration: 1.2 }}
-          className="pointer-events-none fixed inset-x-0 top-[12vh] z-10 text-center font-mono text-[10px] tracking-[0.28em] uppercase text-sky-200/70"
+          transition={{ delay: 3.2, duration: 1.2 }}
+          className="pointer-events-none fixed inset-x-0 z-10 px-4 text-center font-mono text-[9.5px] tracking-[0.24em] uppercase text-sky-200/72 sm:text-[10px]"
+          style={{ top: 'max(74px, 11.5dvh)' }}
         >
           Touch the rain to ripple the light
         </motion.div>

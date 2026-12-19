@@ -181,15 +181,22 @@ export default function RoseScene() {
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 120);
     const loopAngleShift = (loopCountRef.current % 4) * 0.65;
+    const computeBaseDist = (w, h) => {
+      const aspect = w / Math.max(1, h);
+      const base = tier.isMobile ? 9.2 : 8.2;
+      return aspect < 0.85 ? Math.min(15.2, base * (0.86 / Math.max(0.48, aspect))) : base;
+    };
+    let baseDist = computeBaseDist(width, height);
     camera.position.set(
       Math.sin(loopAngleShift) * 2.2,
       2.3,
-      tier.isMobile ? 9.8 : 8.2
+      baseDist
     );
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !tier.isLowEnd,
+      antialias: !tier.isMobile,
       alpha: false,
+      stencil: false,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
@@ -197,6 +204,11 @@ export default function RoseScene() {
     renderer.setClearColor(0x050205, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
+
+    const onContextLost = (e) => {
+      e.preventDefault();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -447,9 +459,9 @@ export default function RoseScene() {
     const atlas = createTextAtlas(LANGUAGES.slice(0, 117), name, {
       cols: 4,
       rows: 8,
-      cellWidth: 512,
-      cellHeight: 128,
-      fontSize: 40,
+      cellWidth: tier.atlasCellW,
+      cellHeight: tier.atlasCellH,
+      fontSize: tier.atlasFont,
       includeNameEvery: 3,
       primaryColor: '#ffe8f5',
       glowColor: 'rgba(255, 118, 186, 0.92)',
@@ -593,11 +605,57 @@ export default function RoseScene() {
     const stardust = new THREE.Points(dustGeo, dustMat);
     scene.add(stardust);
 
+    // 6. Soft drifting falling 3D rose petals for extra fairytale magic
+    const fallingGeo = createPetalGeometry(0.32, 0.42, 0.14, 0.12, 5, 6);
+    const fallingMat = new THREE.MeshBasicMaterial({
+      color: 0xff85bd,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const fallingPetals = [];
+    for (let i = 0; i < tier.roseFallingPetals; i++) {
+      const m = new THREE.Mesh(fallingGeo, fallingMat);
+      const r = 1.6 + Math.random() * 5.2;
+      const ang = Math.random() * Math.PI * 2;
+      m.position.set(Math.cos(ang) * r, -3 + Math.random() * 9.5, Math.sin(ang) * r);
+      m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      m.userData = {
+        fallSpeed: 0.28 + Math.random() * 0.36,
+        swayAmp: 0.35 + Math.random() * 0.55,
+        swaySpeed: 0.7 + Math.random() * 0.8,
+        phase: Math.random() * Math.PI * 2,
+        rotX: (Math.random() - 0.5) * 0.7,
+        rotY: (Math.random() - 0.5) * 0.9,
+        baseX: m.position.x,
+        baseZ: m.position.z,
+      };
+      scene.add(m);
+      fallingPetals.push(m);
+    }
+
+    // Soft golden crown glow behind the bloomed flower
+    const crownSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: goldTex,
+        transparent: true,
+        opacity: 0.26,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    crownSprite.position.set(0, 1.85, 0);
+    crownSprite.scale.set(5.2, 5.2, 1);
+    roseRoot.add(crownSprite);
+
     const handleResize = () => {
       if (!container) return;
       width = container.clientWidth || window.innerWidth;
       height = container.clientHeight || window.innerHeight;
-      camera.aspect = width / height;
+      baseDist = computeBaseDist(width, height);
+      camera.aspect = width / Math.max(1, height);
       camera.updateProjectionMatrix();
       renderer.setSize(width, height);
     };
@@ -612,11 +670,15 @@ export default function RoseScene() {
 
     let rafId;
     const startTime = performance.now();
+    let lastFrameTime = startTime;
     let hasTriggeredSub = false;
     let hasNavigated = false;
 
     const animate = (now) => {
       rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
+      const stepScale = dt * 60;
       const elapsedMs = now - startTime;
       const t = elapsedMs * 0.001;
       const energy = audioRef.current.sampleEnergy(now);
@@ -629,6 +691,8 @@ export default function RoseScene() {
       dustMat.size = (tier.isMobile ? 0.16 : 0.13) * (1 + bass * 0.45);
       dustMat.opacity = 0.62 + mid * 0.3;
       coreLightSprite.scale.set(2.3 + bass * 0.6, 2.3 + bass * 0.6, 1);
+      crownSprite.scale.set(4.8 + bass * 1.1, 4.8 + bass * 1.1, 1);
+      crownSprite.material.opacity = 0.18 + mid * 0.16;
 
       // 0s–4s: Neon-emerald stem draws upward + leaves unfold
       const stemProgress = Math.min(1, Math.max(0, t / 3.8));
@@ -646,7 +710,6 @@ export default function RoseScene() {
       const bloomGlobal = Math.max(0, Math.min(1, (t - 3.6) / 5.4));
       for (let i = 0; i < petalRecords.length; i++) {
         const pr = petalRecords[i];
-        // Outer petals unfurl slightly ahead of inner bud core
         const stagger = (1 - pr.f) * 0.38;
         const localBloom = Math.max(0, Math.min(1, (bloomGlobal - stagger) / (1 - stagger)));
         const eased = 1 - Math.pow(1 - localBloom, 3);
@@ -659,9 +722,22 @@ export default function RoseScene() {
         sh.rotation.x = 0.52 + bloomGlobal * 1.25;
       });
 
-      // Gentle overall living rotation
-      roseRoot.rotation.y += 0.0024 + mid * 0.0012;
-      stardust.rotation.y += 0.001;
+      // Gentle frame-rate-independent overall living rotation
+      roseRoot.rotation.y += (0.0023 + mid * 0.0011) * stepScale;
+      stardust.rotation.y += 0.00095 * stepScale;
+
+      // Drifting falling 3D petals
+      for (let i = 0; i < fallingPetals.length; i++) {
+        const p = fallingPetals[i];
+        p.position.y -= p.userData.fallSpeed * dt;
+        p.position.x = p.userData.baseX + Math.sin(t * p.userData.swaySpeed + p.userData.phase) * p.userData.swayAmp;
+        p.rotation.x += p.userData.rotX * dt;
+        p.rotation.y += p.userData.rotY * dt;
+        if (p.position.y < -3.8) {
+          p.position.y = 5.8 + Math.random() * 1.6;
+        }
+      }
+
       // Update world matrices once before mapping text sprites onto moving petals
       roseRoot.updateMatrixWorld(true);
 
@@ -697,22 +773,21 @@ export default function RoseScene() {
 
       // Billboard floating hero phrases & fade them smoothly in during macro fly-in
       const heroOpacity = t < 7.5 ? 0.28 : t < 15.5 ? 0.92 : 0.42;
+      const opLerp = 1 - Math.pow(1 - 0.05, stepScale);
       for (let i = 0; i < heroMeshes.length; i++) {
         const m = heroMeshes[i];
         const ang = m.userData.baseAngle + t * m.userData.speed;
         m.position.x = Math.cos(ang) * m.userData.rad;
         m.position.z = Math.sin(ang) * m.userData.rad;
-        m.position.y += Math.sin(t * 0.9 + m.userData.bob) * 0.0012;
+        m.position.y += Math.sin(t * 0.9 + m.userData.bob) * 0.07 * dt;
         m.quaternion.copy(camera.quaternion);
-        m.material.opacity += (heroOpacity - m.material.opacity) * 0.05;
+        m.material.opacity += (heroOpacity - m.material.opacity) * opLerp;
       }
 
       // Camera Choreography (yields gracefully whenever user orbits)
       const idleSinceTouch = (now - lastUserTouch) * 0.001;
       if (!userInteracting && idleSinceTouch > 3.2) {
-        const baseDist = tier.isMobile ? 9.8 : 8.2;
         if (t < 4) {
-          // 0s–4s: Rising along stem watching vortex converge into closed rosebud
           const p = t / 4;
           camPosTarget.set(
             Math.sin(p * 1.1 + loopAngleShift) * 3.8,
@@ -721,28 +796,25 @@ export default function RoseScene() {
           );
           lookTarget.set(0, 0.2 + p * 1.1, 0);
         } else if (t < 9) {
-          // 4s–9s: Graceful upper three-quarter orbit showcasing bloom unfurl
           const p = (t - 4) / 5;
           const ang = 0.8 + p * 1.3 + loopAngleShift;
-          camPosTarget.set(Math.sin(ang) * (baseDist * 0.78), 3.4 + Math.sin(p * Math.PI) * 1.1, Math.cos(ang) * (baseDist * 0.78));
+          camPosTarget.set(Math.sin(ang) * (baseDist * 0.8), 3.4 + Math.sin(p * Math.PI) * 1.0, Math.cos(ang) * (baseDist * 0.8));
           lookTarget.set(0, 1.35, 0);
         } else if (t < 15) {
-          // 9s–15s: Intimate macro fly-in gliding closely between glowing petals
           const p = (t - 9) / 6;
           const ang = 2.1 + p * 1.65 + loopAngleShift;
-          const dist = 3.1 + Math.sin(p * Math.PI) * 0.5;
-          camPosTarget.set(Math.sin(ang) * dist, 2.25 + Math.cos(p * Math.PI * 2) * 0.5, Math.cos(ang) * dist);
-          lookTarget.set(0, 1.75, 0);
+          const dist = (tier.isMobile ? 3.8 : 3.1) + Math.sin(p * Math.PI) * 0.5;
+          camPosTarget.set(Math.sin(ang) * dist, 2.25 + Math.cos(p * Math.PI * 2) * 0.45, Math.cos(ang) * dist);
+          lookTarget.set(0, 1.72, 0);
         } else {
-          // 15s–25s: Majestic 360° pull-back orbit showing full bloom & glowing stem
           const p = (t - 15) / 10;
           const ang = 3.75 + p * Math.PI * 2 + loopAngleShift;
           const dist = baseDist * 0.98;
           camPosTarget.set(Math.sin(ang) * dist, 2.4 + Math.sin(p * Math.PI) * 0.85, Math.cos(ang) * dist);
           lookTarget.set(0, 0.65, 0);
         }
-        camera.position.lerp(camPosTarget, 0.024);
-        controls.target.lerp(lookTarget, 0.032);
+        camera.position.lerp(camPosTarget, 1 - Math.pow(1 - 0.025, stepScale));
+        controls.target.lerp(lookTarget, 1 - Math.pow(1 - 0.034, stepScale));
       }
 
       if (t >= 15.2 && !hasTriggeredSub) {
@@ -765,6 +837,7 @@ export default function RoseScene() {
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       controls.dispose();
       disposeObject3D(scene);
       glowTex.dispose();
@@ -772,6 +845,7 @@ export default function RoseScene() {
       greenTex.dispose();
       atlas.texture.dispose();
       heroGeo.dispose();
+      fallingGeo.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -783,41 +857,45 @@ export default function RoseScene() {
     <div className="relative h-full w-full overflow-hidden bg-[#050205]">
       <div ref={containerRef} className="h-full w-full touch-none" />
 
-      {/* Minimal Top-Left Live HUD Counters */}
+      {/* Minimal Top-Left Live HUD Counters (notch safe-area aware) */}
       {!cinemaMode && (
         <motion.div
           initial={{ opacity: 0, x: -16 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.8, delay: 0.25 }}
-          className="pointer-events-none fixed left-5 top-5 z-20 flex flex-col gap-1 sm:left-7 sm:top-6"
+          className="pointer-events-none fixed left-4 z-20 flex flex-col gap-0.5 sm:left-7 sm:gap-1"
+          style={{ top: 'max(16px, env(safe-area-inset-top))' }}
         >
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-lg font-light tracking-wider text-rose-100 text-glow-rose sm:text-xl">
+          <div className="flex items-baseline gap-1.5 sm:gap-2">
+            <span className="font-mono text-base font-light tracking-wider text-rose-100 text-glow-rose sm:text-xl">
               {timesCount.toLocaleString()}
             </span>
-            <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-rose-200/55">
+            <span className="font-mono text-[9.5px] tracking-[0.18em] uppercase text-rose-200/58 sm:text-[10px]">
               times
             </span>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-sm font-light tracking-wider text-emerald-300/90 text-glow-emerald sm:text-base">
+          <div className="flex items-baseline gap-1.5 sm:gap-2">
+            <span className="font-mono text-xs font-light tracking-wider text-emerald-300/90 text-glow-emerald sm:text-base">
               {langsCount}
             </span>
-            <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-emerald-200/55">
+            <span className="font-mono text-[9.5px] tracking-[0.18em] uppercase text-emerald-200/55 sm:text-[10px]">
               languages
             </span>
           </div>
         </motion.div>
       )}
 
-      {/* Subtle Poetic Quote (revealed at 15s–25s) */}
+      {/* Subtle Poetic Quote (revealed at 15s–25s, clear of bottom Dock) */}
       {!cinemaMode && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[13vh] z-20 flex justify-center px-6 text-center">
+        <div
+          className="pointer-events-none fixed inset-x-0 z-20 flex justify-center px-5 text-center"
+          style={{ bottom: 'calc(78px + env(safe-area-inset-bottom))' }}
+        >
           <motion.p
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: showSubtitle ? 1 : 0, y: showSubtitle ? 0 : 14 }}
             transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }}
-            className="max-w-2xl font-serif text-[clamp(1.2rem,3.8vw,1.9rem)] font-light italic leading-snug text-rose-50 text-glow-rose"
+            className="max-w-2xl font-serif text-[clamp(1.12rem,3.9vw,1.9rem)] font-light italic leading-snug text-rose-50 text-glow-rose"
           >
             {activeQuote}
           </motion.p>

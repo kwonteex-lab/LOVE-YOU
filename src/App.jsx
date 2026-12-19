@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { LoveProvider, useLove } from './context/LoveContext';
 import Gate from './pages/Gate';
@@ -10,6 +10,7 @@ import TopControls from './components/TopControls';
 import Dock from './components/Dock';
 import LoveWhispers from './components/LoveWhispers';
 import LoveLetterModal from './components/LoveLetterModal';
+import SceneErrorBoundary from './components/SceneErrorBoundary';
 
 function SceneTransition({ children }) {
   return (
@@ -17,7 +18,7 @@ function SceneTransition({ children }) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
       className="h-full w-full"
     >
       {children}
@@ -39,10 +40,11 @@ function RequireName({ children }) {
 
 function AppShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const isGate = location.pathname === '/';
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#050205]">
+    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#050205]">
       {/* Subtle cinematic vignette */}
       <div className="film-vignette fixed inset-0 z-30" />
 
@@ -68,7 +70,9 @@ function AppShell() {
             element={
               <RequireName>
                 <SceneTransition>
-                  <RainScene />
+                  <SceneErrorBoundary onReset={() => navigate('/rain')}>
+                    <RainScene />
+                  </SceneErrorBoundary>
                 </SceneTransition>
               </RequireName>
             }
@@ -78,7 +82,9 @@ function AppShell() {
             element={
               <RequireName>
                 <SceneTransition>
-                  <GlobeScene />
+                  <SceneErrorBoundary onReset={() => navigate('/globe')}>
+                    <GlobeScene />
+                  </SceneErrorBoundary>
                 </SceneTransition>
               </RequireName>
             }
@@ -88,7 +94,9 @@ function AppShell() {
             element={
               <RequireName>
                 <SceneTransition>
-                  <RoseScene />
+                  <SceneErrorBoundary onReset={() => navigate('/rose')}>
+                    <RoseScene />
+                  </SceneErrorBoundary>
                 </SceneTransition>
               </RequireName>
             }

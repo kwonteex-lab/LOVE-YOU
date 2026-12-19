@@ -79,15 +79,22 @@ export default function GlobeScene() {
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 140);
     const loopAngleShift = (loopCountRef.current % 4) * 0.45;
+    const computeBaseZ = (w, h) => {
+      const aspect = w / Math.max(1, h);
+      const base = tier.isMobile ? 10.6 : 9.2;
+      return aspect < 0.85 ? Math.min(18.5, base * (0.88 / Math.max(0.46, aspect))) : base;
+    };
+    let baseZ = computeBaseZ(width, height);
     camera.position.set(
       Math.sin(loopAngleShift) * 2.2,
-      1.6 + (loopCountRef.current % 2) * 0.7,
-      tier.isMobile ? 11.4 : 9.4
+      1.6 + (loopCountRef.current % 2) * 0.65,
+      baseZ
     );
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !tier.isLowEnd,
+      antialias: !tier.isMobile,
       alpha: false,
+      stencil: false,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
@@ -95,6 +102,11 @@ export default function GlobeScene() {
     renderer.setClearColor(0x050205, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
+
+    const onContextLost = (e) => {
+      e.preventDefault();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -258,9 +270,9 @@ export default function GlobeScene() {
     const atlas = createTextAtlas(LANGUAGES, name, {
       cols: 4,
       rows: 8,
-      cellWidth: 512,
-      cellHeight: 128,
-      fontSize: 40,
+      cellWidth: tier.atlasCellW,
+      cellHeight: tier.atlasCellH,
+      fontSize: tier.atlasFont,
       includeNameEvery: 4,
       primaryColor: '#ffe8f4',
       glowColor: 'rgba(255, 110, 185, 0.92)',
@@ -370,10 +382,38 @@ export default function GlobeScene() {
     ringGroup.add(ring1, ring2, ring3);
     globeGroup.add(ringGroup);
 
+    // 5b. Traveling glowing love-arc trails curving between continents
+    const arcCount = tier.isMobile ? 7 : 12;
+    const arcLines = [];
+    for (let i = 0; i < arcCount; i++) {
+      if (landPts.length < 4) break;
+      const a = landPts[Math.floor((i * 197) % landPts.length)];
+      const b = landPts[Math.floor((i * 571 + 113) % landPts.length)];
+      const vA = new THREE.Vector3(a.x, a.y, a.z);
+      const vB = new THREE.Vector3(b.x, b.y, b.z);
+      const midPt = vA.clone().add(vB).multiplyScalar(0.5);
+      const dist = vA.distanceTo(vB);
+      if (dist < 1.2) continue;
+      midPt.normalize().multiplyScalar(GLOBE_RADIUS + 0.55 + dist * 0.22);
+      const curve = new THREE.QuadraticBezierCurve3(vA, midPt, vB);
+      const pts = curve.getPoints(36);
+      const arcGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const arcMat = new THREE.LineBasicMaterial({
+        color: i % 2 === 0 ? 0xff9fd0 : 0xd8b4fe,
+        transparent: true,
+        opacity: 0.38,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(arcGeo, arcMat);
+      globeGroup.add(line);
+      arcLines.push({ line, phase: Math.random() * Math.PI * 2 });
+    }
+
     // 6. Floating Hero Phrase Cards for the dramatic 7s–19s camera fly-in
     const heroGroup = new THREE.Group();
     const heroMeshes = [];
-    const heroBaseMat = new THREE.PlaneGeometry(2.6, 0.65);
+    const heroGeo = new THREE.PlaneGeometry(tier.isMobile ? 2.25 : 2.6, tier.isMobile ? 0.56 : 0.65);
 
     for (let i = 0; i < tier.globeHeroCards; i++) {
       const entry = LANGUAGES[(i * 3) % LANGUAGES.length];
@@ -386,7 +426,7 @@ export default function GlobeScene() {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const mesh = new THREE.Mesh(heroBaseMat, mat);
+      const mesh = new THREE.Mesh(heroGeo, mat);
       const angle = (i / tier.globeHeroCards) * Math.PI * 2;
       const layer = i % 3;
       const r = GLOBE_RADIUS * (1.28 + layer * 0.38);
@@ -402,7 +442,7 @@ export default function GlobeScene() {
     scene.add(heroGroup);
 
     // 7. Deep space background starfield
-    const starCount = tier.isMobile ? 900 : 1800;
+    const starCount = tier.globeStars;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const r = 18 + Math.random() * 48;
@@ -426,26 +466,32 @@ export default function GlobeScene() {
     const starField = new THREE.Points(starGeo, starMat);
     scene.add(starField);
 
-    // Resize listener
+    // Resize listener with dynamic mobile aspect camera fitting
     const handleResize = () => {
       if (!container) return;
       width = container.clientWidth || window.innerWidth;
       height = container.clientHeight || window.innerHeight;
-      camera.aspect = width / height;
+      baseZ = computeBaseZ(width, height);
+      camera.aspect = width / Math.max(1, height);
       camera.updateProjectionMatrix();
       renderer.setSize(width, height);
     };
     window.addEventListener('resize', handleResize);
 
-    // Main render loop with 25s cinematic choreography
+    // Main render loop with frame-rate-independent dt & 25s cinematic choreography
     let rafId;
     const startTime = performance.now();
+    let lastFrameTime = startTime;
     let hasTriggeredSub = false;
     let hasNavigated = false;
     const desiredCamPos = new THREE.Vector3();
+    const zeroTarget = new THREE.Vector3(0, 0, 0);
 
     const animate = (now) => {
       rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
+      const stepScale = dt * 60;
       const elapsedMs = now - startTime;
       const t = elapsedMs * 0.001;
       const energy = audioRef.current.sampleEnergy(now);
@@ -458,13 +504,19 @@ export default function GlobeScene() {
       textMat.uniforms.uPulse.value = mid;
       const haloScale = 1 + bass * 0.055;
       atmoMesh.scale.set(haloScale, haloScale, haloScale);
-      ring1.rotation.z += 0.0016 + mid * 0.002;
-      ring2.rotation.z -= 0.0012;
-      ring3.rotation.y += 0.0009;
+      ring1.rotation.z += (0.0016 + mid * 0.002) * stepScale;
+      ring2.rotation.z -= 0.0012 * stepScale;
+      ring3.rotation.y += 0.0009 * stepScale;
 
-      // Gentle globe axial rotation
-      globeGroup.rotation.y += 0.0022 + mid * 0.0015;
-      starField.rotation.y += 0.00025;
+      // Breathing love-arc connections across continents
+      for (let i = 0; i < arcLines.length; i++) {
+        const a = arcLines[i];
+        a.line.material.opacity = 0.16 + (0.28 + bass * 0.25) * (0.5 + 0.5 * Math.sin(t * 1.4 + a.phase));
+      }
+
+      // Gentle frame-rate-independent globe axial rotation
+      globeGroup.rotation.y += (0.0021 + mid * 0.0014) * stepScale;
+      starField.rotation.y += 0.00024 * stepScale;
 
       // Gently orbit & billboard hero phrase cards toward camera
       for (let i = 0; i < heroMeshes.length; i++) {
@@ -472,16 +524,14 @@ export default function GlobeScene() {
         const ang = m.userData.baseAngle + t * m.userData.speed;
         m.position.x = Math.cos(ang) * m.userData.radius;
         m.position.z = Math.sin(ang) * m.userData.radius;
-        m.position.y += Math.sin(t * 0.8 + m.userData.bob) * 0.0015;
+        m.position.y += Math.sin(t * 0.8 + m.userData.bob) * 0.09 * dt;
         m.quaternion.copy(camera.quaternion);
       }
 
       // Choreography timeline (yields immediately when user spins/zooms OrbitControls)
       const idleSinceTouch = (now - lastUserTouch) * 0.001;
       if (!userInteracting && idleSinceTouch > 3.2) {
-        const baseZ = tier.isMobile ? 11.4 : 9.2;
         if (t < 7) {
-          // 0s–7s: Majestic orbital reveal
           const p = t / 7;
           const ease = p * p * (3 - 2 * p);
           desiredCamPos.set(
@@ -490,28 +540,27 @@ export default function GlobeScene() {
             baseZ - ease * 0.8
           );
         } else if (t < 19) {
-          // 7s–19s: Smooth cinematic camera fly-in through depth layers of "I love you, {name}"
           const p = (t - 7) / 12;
           const arc = Math.sin(p * Math.PI);
           const orbitAng = p * Math.PI * 1.15 + loopAngleShift;
-          const dist = baseZ - 0.8 - arc * (tier.isMobile ? 5.2 : 4.1);
+          const dist = Math.max(5.2, baseZ - 0.8 - arc * (tier.isMobile ? baseZ * 0.44 : 4.1));
           desiredCamPos.set(
             Math.sin(orbitAng) * dist * 0.65,
-            Math.sin(p * Math.PI * 2) * 1.45,
+            Math.sin(p * Math.PI * 2) * 1.4,
             Math.cos(orbitAng) * dist
           );
         } else {
-          // 19s–25s: Smooth pull-back to full glowing globe
           const p = Math.min(1, (t - 19) / 6);
           const ease = 1 - Math.pow(1 - p, 3);
           desiredCamPos.set(
             Math.sin(t * 0.12) * 1.6,
             0.9 + ease * 0.65,
-            baseZ * 0.88 + ease * 1.8
+            baseZ * 0.9 + ease * 1.6
           );
         }
-        camera.position.lerp(desiredCamPos, 0.025);
-        controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.04);
+        const lerpAmt = 1 - Math.pow(1 - 0.028, stepScale);
+        camera.position.lerp(desiredCamPos, lerpAmt);
+        controls.target.lerp(zeroTarget, 1 - Math.pow(1 - 0.045, stepScale));
       }
 
       if (t >= 18.8 && !hasTriggeredSub) {
@@ -533,11 +582,12 @@ export default function GlobeScene() {
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       controls.dispose();
       disposeObject3D(scene);
       glowTex.dispose();
       atlas.texture.dispose();
-      heroBaseMat.dispose();
+      heroGeo.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -549,41 +599,45 @@ export default function GlobeScene() {
     <div className="relative h-full w-full overflow-hidden bg-[#050205]">
       <div ref={containerRef} className="h-full w-full touch-none" />
 
-      {/* Minimal Top-Left Monospace Live Counters */}
+      {/* Minimal Top-Left Monospace Live Counters (notch safe-area aware) */}
       {!cinemaMode && (
         <motion.div
           initial={{ opacity: 0, x: -16 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.8, delay: 0.25 }}
-          className="pointer-events-none fixed left-5 top-5 z-20 flex flex-col gap-1 sm:left-7 sm:top-6"
+          className="pointer-events-none fixed left-4 z-20 flex flex-col gap-0.5 sm:left-7 sm:gap-1"
+          style={{ top: 'max(16px, env(safe-area-inset-top))' }}
         >
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-lg font-light tracking-wider text-rose-100 text-glow-rose sm:text-xl">
+          <div className="flex items-baseline gap-1.5 sm:gap-2">
+            <span className="font-mono text-base font-light tracking-wider text-rose-100 text-glow-rose sm:text-xl">
               {sentencesCount.toLocaleString()}
             </span>
-            <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-rose-200/55">
+            <span className="font-mono text-[9.5px] tracking-[0.18em] uppercase text-rose-200/58 sm:text-[10px]">
               sentences
             </span>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-sm font-light tracking-wider text-violet-200/90 sm:text-base">
+          <div className="flex items-baseline gap-1.5 sm:gap-2">
+            <span className="font-mono text-xs font-light tracking-wider text-violet-200/90 sm:text-base">
               {languagesCount}
             </span>
-            <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-violet-200/50">
+            <span className="font-mono text-[9.5px] tracking-[0.18em] uppercase text-violet-200/52 sm:text-[10px]">
               languages
             </span>
           </div>
         </motion.div>
       )}
 
-      {/* Subtle Poetic Subtitle (revealed at 19s–25s) */}
+      {/* Subtle Poetic Subtitle (revealed at 19s–25s, always clear of bottom Dock) */}
       {!cinemaMode && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[13vh] z-20 flex justify-center px-6 text-center">
+        <div
+          className="pointer-events-none fixed inset-x-0 z-20 flex justify-center px-5 text-center"
+          style={{ bottom: 'calc(78px + env(safe-area-inset-bottom))' }}
+        >
           <motion.p
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: showSubtitle ? 1 : 0, y: showSubtitle ? 0 : 14 }}
             transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }}
-            className="max-w-xl font-serif text-[clamp(1.25rem,4vw,2rem)] font-light italic leading-snug text-rose-50 text-glow-rose"
+            className="max-w-xl font-serif text-[clamp(1.15rem,4.2vw,2rem)] font-light italic leading-snug text-rose-50 text-glow-rose"
           >
             {activeQuote}
           </motion.p>

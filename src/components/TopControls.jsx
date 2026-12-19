@@ -8,7 +8,10 @@ export default function TopControls({ showCinemaToggle = true }) {
   const activeBars = audio.isPlaying && !audio.isMuted;
 
   return (
-    <div className="fixed right-4 top-4 z-40 flex items-center gap-2 sm:right-6 sm:top-5">
+    <div
+      className="fixed right-3 z-40 flex items-center gap-2 sm:right-6"
+      style={{ top: 'max(14px, env(safe-area-inset-top))' }}
+    >
       {/* Floating Audio Pill (hidden in Cinema Mode) */}
       {!cinemaMode && (
         <motion.button
@@ -23,7 +26,7 @@ export default function TopControls({ showCinemaToggle = true }) {
               : 'Drop any .mp3 into src/assets/audio/ for background music'
           }
           aria-label={audio.isMuted ? 'Unmute background audio' : 'Mute background audio'}
-          className="glass-pill flex h-9 items-center gap-2.5 rounded-full px-3.5 text-rose-100/85 transition-colors hover:border-rose-300/35 hover:text-white"
+          className="glass-pill flex h-10 items-center gap-2 rounded-full px-3.5 text-rose-100/85 transition-colors hover:border-rose-300/35 hover:text-white"
         >
           {audio.isMuted ? (
             <VolumeX className="h-3.5 w-3.5 text-rose-200/60" />
@@ -65,7 +68,7 @@ export default function TopControls({ showCinemaToggle = true }) {
           whileTap={{ scale: 0.92 }}
           title={cinemaMode ? 'Show UI' : 'Cinema Mode (Hide UI)'}
           aria-label={cinemaMode ? 'Show interface' : 'Hide interface for cinema mode'}
-          className={`flex h-9 w-9 items-center justify-center rounded-full transition-all duration-300 ${
+          className={`flex h-10 w-10 items-center justify-center rounded-full transition-all duration-300 ${
             cinemaMode
               ? 'bg-black/25 text-rose-100/35 hover:bg-black/45 hover:text-rose-100/85'
               : 'glass-pill text-rose-100/75 hover:border-rose-300/35 hover:text-white'

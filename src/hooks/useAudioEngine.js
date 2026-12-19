@@ -20,11 +20,13 @@ export function useAudioEngine() {
 
   const audioElRef = useRef(null);
   const audioCtxRef = useRef(null);
+  const gainNodeRef = useRef(null);
   const analyserRef = useRef(null);
   const dataArrayRef = useRef(null);
   const fadeFrameRef = useRef(null);
   const currentVolRef = useRef(0);
   const isMutedRef = useRef(false);
+  const isStartedRef = useRef(false);
   const energyRef = useRef({ bass: 0, mid: 0, overall: 0 });
   const lastSampleTimeRef = useRef(0);
 
@@ -36,6 +38,24 @@ export function useAudioEngine() {
     if (fadeFrameRef.current) {
       cancelAnimationFrame(fadeFrameRef.current);
       fadeFrameRef.current = null;
+    }
+  }, []);
+
+  // Sets volume using Web Audio GainNode (works on iOS Safari where audio.volume is read-only!)
+  const applyGain = useCallback((vol) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    currentVolRef.current = clamped;
+    const gain = gainNodeRef.current;
+    const ctx = audioCtxRef.current;
+    if (gain && ctx) {
+      try {
+        gain.gain.cancelScheduledValues(ctx.currentTime);
+        gain.gain.setValueAtTime(clamped, ctx.currentTime);
+      } catch {
+        gain.gain.value = clamped;
+      }
+    } else if (audioElRef.current) {
+      audioElRef.current.volume = clamped;
     }
   }, []);
 
@@ -54,8 +74,7 @@ export function useAudioEngine() {
         // Smooth ease-out cubic
         const eased = 1 - Math.pow(1 - t, 3);
         const nextVol = startVol + (toVolume - startVol) * eased;
-        currentVolRef.current = nextVol;
-        audio.volume = Math.max(0, Math.min(1, nextVol));
+        applyGain(nextVol);
 
         if (t < 1) {
           fadeFrameRef.current = requestAnimationFrame(step);
@@ -66,7 +85,7 @@ export function useAudioEngine() {
 
       fadeFrameRef.current = requestAnimationFrame(step);
     },
-    [cancelFade]
+    [applyGain, cancelFade]
   );
 
   const ensureAudioInitialized = useCallback(() => {
@@ -76,40 +95,48 @@ export function useAudioEngine() {
     const audio = new Audio(detectedTrackUrl);
     audio.loop = true;
     audio.preload = 'auto';
-    audio.volume = 0;
-    audio.crossOrigin = 'anonymous';
+    audio.setAttribute('playsinline', '');
+    audio.setAttribute('webkit-playsinline', '');
     audioElRef.current = audio;
 
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (AudioContextClass) {
         const ctx = new AudioContextClass();
+        const source = ctx.createMediaElementSource(audio);
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = 0;
+
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.82;
+        analyser.smoothingTimeConstant = 0.84;
 
-        const source = ctx.createMediaElementSource(audio);
-        source.connect(analyser);
+        source.connect(gainNode);
+        gainNode.connect(analyser);
         analyser.connect(ctx.destination);
 
         audioCtxRef.current = ctx;
+        gainNodeRef.current = gainNode;
         analyserRef.current = analyser;
         dataArrayRef.current = new Uint8Array(analyser.frequencyBinCount);
+        audio.volume = 1; // let GainNode control smooth fading & muting on all devices
+      } else {
+        audio.volume = 0;
       }
     } catch {
-      // Fallback: audio still plays cleanly without Web Audio analyser
+      // Fallback: plain HTML5 audio plays cleanly even if Web Audio fails
+      audio.volume = 0;
     }
 
     return audio;
   }, []);
 
   /**
-   * Starts audio on user interaction.
-   * targetVol allows gently warming up audio on the gate (e.g. 0.25) and
-   * fading up to full 0.75 on heartbeat unlock.
+   * Starts audio on user interaction (safe for iOS Safari & Android Chrome autoplay).
    */
   const startAudio = useCallback(
     (targetVol = TARGET_VOLUME, durationMs = FADE_DURATION_MS) => {
+      isStartedRef.current = true;
       setIsStarted(true);
       if (!detectedTrackUrl) {
         setIsPlaying(true);
@@ -162,7 +189,7 @@ export function useAudioEngine() {
       }
 
       if (next) {
-        rampVolume(0, 420);
+        rampVolume(0, 380);
       } else {
         if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
           audioCtxRef.current.resume().catch(() => {});
@@ -176,19 +203,35 @@ export function useAudioEngine() {
             })
             .catch(() => {});
         } else {
-          rampVolume(TARGET_VOLUME, 700);
+          rampVolume(TARGET_VOLUME, 650);
         }
       }
       return next;
     });
   }, [rampVolume, startAudio]);
 
+  // Resume Web Audio cleanly when returning from background tab/lock screen on phones
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && isStartedRef.current && !isMutedRef.current) {
+        if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+        const audio = audioElRef.current;
+        if (audio && audio.paused) {
+          audio.play().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
   /**
    * High-frequency audio energy sampler designed to be called inside
    * Three.js / Canvas2D requestAnimationFrame loops with zero React re-renders.
    */
   const sampleEnergy = useCallback((nowMs = performance.now()) => {
-    // Avoid redundant sampling within the same animation frame
     if (nowMs - lastSampleTimeRef.current < 10) {
       return energyRef.current;
     }
@@ -201,7 +244,6 @@ export function useAudioEngine() {
     if (analyser && data && audio && !audio.paused && !isMutedRef.current) {
       analyser.getByteFrequencyData(data);
 
-      // Bass bins (low frequencies ~0-220Hz)
       let bassSum = 0;
       const bassEnd = 8;
       for (let i = 0; i < bassEnd; i++) {
@@ -209,7 +251,6 @@ export function useAudioEngine() {
       }
       const rawBass = bassSum / (bassEnd * 255);
 
-      // Mid bins (melody/vocals ~250-2400Hz)
       let midSum = 0;
       const midStart = 8;
       const midEnd = 38;
@@ -219,7 +260,6 @@ export function useAudioEngine() {
       const rawMid = midSum / ((midEnd - midStart) * 255);
 
       const prev = energyRef.current;
-      // Smooth exponential damping for silky cinematic pulsing
       prev.bass += (rawBass - prev.bass) * 0.2;
       prev.mid += (rawMid - prev.mid) * 0.18;
       prev.overall = Math.min(1, prev.bass * 0.62 + prev.mid * 0.45);

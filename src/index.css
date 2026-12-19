@@ -8,6 +8,8 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
+    min-height: -webkit-fill-available;
     margin: 0;
     padding: 0;
     background-color: #050205;
@@ -16,6 +18,7 @@
     overscroll-behavior: none;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
   }
 }
 
@@ -72,15 +75,49 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.32);
 }
 
-/* Subtle cinematic film grain */
+/* Safe-area-aware cinematic vignette */
 .film-vignette {
   background: radial-gradient(
     ellipse at center,
-    rgba(5, 2, 5, 0) 48%,
-    rgba(5, 2, 5, 0.52) 82%,
-    rgba(3, 1, 4, 0.85) 100%
+    rgba(5, 2, 5, 0) 46%,
+    rgba(5, 2, 5, 0.48) 80%,
+    rgba(3, 1, 4, 0.86) 100%
   );
   pointer-events: none;
+}
+
+.no-callout {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Lighter blur on compact mobile GPUs for silky scrolling/transitions */
+@media (max-width: 640px) {
+  .glass-panel {
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .glass-pill {
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+}
+
+/* Subtle shimmering glow border pulse for entry card & special moments */
+@keyframes auraBreath {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.04);
+  }
+}
+
+.animate-aura {
+  animation: auraBreath 5.2s ease-in-out infinite;
 }
 
 /* Custom equalizer animation */

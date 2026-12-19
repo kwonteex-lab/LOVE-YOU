@@ -21,11 +21,12 @@ export default function Dock() {
     <motion.nav
       initial={{ opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
       aria-label="Scene navigation"
-      className="fixed inset-x-0 bottom-4 z-40 flex justify-center px-3 pb-[env(safe-area-inset-bottom)] sm:bottom-6"
+      className="pointer-events-none fixed inset-x-0 z-40 flex justify-center px-2.5 sm:px-4"
+      style={{ bottom: 'max(14px, env(safe-area-inset-bottom))' }}
     >
-      <div className="glass-pill flex items-center gap-1 rounded-full p-1.5 sm:gap-1.5">
+      <div className="glass-pill pointer-events-auto flex max-w-[calc(100vw-16px)] items-center gap-0.5 rounded-full p-1 sm:gap-1.5 sm:p-1.5">
         {ITEMS.map(({ id, path, label, Icon }) => {
           const active = pathname === path;
           return (
@@ -33,37 +34,38 @@ export default function Dock() {
               key={id}
               type="button"
               onClick={() => navigate(path)}
-              className={`relative flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium tracking-wide transition-colors duration-300 sm:px-4 ${
+              className={`relative flex h-10 items-center justify-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium tracking-wide transition-colors duration-300 sm:px-4 sm:text-xs ${
                 active ? 'text-white' : 'text-rose-100/60 hover:text-rose-50'
               }`}
             >
               {active && (
                 <motion.span
                   layoutId="dock-active-pill"
-                  transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                  className="absolute inset-0 -z-10 rounded-full border border-rose-300/35 bg-gradient-to-r from-rose-400/25 via-pink-400/20 to-violet-400/25 shadow-[0_0_20px_rgba(255,126,185,0.35)]"
+                  transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                  className="absolute inset-0 -z-10 rounded-full border border-rose-300/35 bg-gradient-to-r from-rose-400/28 via-pink-400/22 to-violet-400/28 shadow-[0_0_20px_rgba(255,126,185,0.38)]"
                 />
               )}
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="whitespace-nowrap">{label}</span>
             </button>
           );
         })}
 
         {/* Subtle divider */}
-        <span className="mx-0.5 h-5 w-[1px] bg-rose-200/15" />
+        <span className="mx-0.5 h-5 w-[1px] shrink-0 bg-rose-200/18" />
 
         {/* Love Note Modal Trigger */}
         <button
           type="button"
           onClick={openLetter}
-          className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium tracking-wide text-rose-200/90 transition-all duration-300 hover:bg-rose-400/15 hover:text-white sm:px-4"
+          className="flex h-10 items-center justify-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium tracking-wide text-rose-200/92 transition-all duration-300 hover:bg-rose-400/15 hover:text-white active:scale-95 sm:px-4 sm:text-xs"
         >
-          <span className="relative inline-flex items-center justify-center">
+          <span className="relative inline-flex shrink-0 items-center justify-center">
             <Mail className="h-3.5 w-3.5 text-rose-300" />
             <Heart className="absolute -right-1 -top-1 h-2 w-2 fill-rose-400 text-rose-300" />
           </span>
-          <span className="whitespace-nowrap">Love Note</span>
+          <span className="whitespace-nowrap min-[400px]:hidden">Note</span>
+          <span className="hidden whitespace-nowrap min-[400px]:inline">Love Note</span>
         </button>
 
         {/* Auto-Loop Toggle */}
@@ -72,9 +74,9 @@ export default function Dock() {
           onClick={toggleAutoLoop}
           title={autoLoop ? 'Auto-loop is ON' : 'Auto-loop is OFF'}
           aria-label={autoLoop ? 'Disable auto loop' : 'Enable auto loop'}
-          className={`flex h-8 w-8 items-center justify-center rounded-full transition-all duration-300 ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-300 active:scale-90 sm:h-10 sm:w-10 ${
             autoLoop
-              ? 'bg-rose-400/15 text-rose-200 shadow-[0_0_12px_rgba(255,126,185,0.28)]'
+              ? 'bg-rose-400/18 text-rose-200 shadow-[0_0_12px_rgba(255,126,185,0.3)]'
               : 'text-rose-100/35 hover:text-rose-100/75'
           }`}
         >
